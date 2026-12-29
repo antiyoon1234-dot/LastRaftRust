@@ -1,0 +1,1161 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>표류전쟁: 최후의 뗏목 — v5.2 실시간 전술 웹지도 (1800×1800)</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; padding: 0; overflow: hidden; }
+    #mapCanvas { touch-action: none; cursor: grab; display: block; width: 100%; height: 100%; }
+    #mapCanvas.dragging { cursor: grabbing; }
+    #mapCanvas.measuring { cursor: crosshair; }
+    .layer-chip input:checked + span {
+      background: var(--primary);
+      color: var(--primary-foreground);
+      border-color: var(--primary);
+    }
+    @media (max-width: 767px) {
+      .side-drawer {
+        position: fixed;
+        inset: auto 0 0 0;
+        max-height: 56vh;
+        width: 100% !important;
+        border-left: none !important;
+        border-top: 1px solid var(--border);
+        border-radius: 16px 16px 0 0;
+        transform: translateY(105%);
+        transition: transform 0.22s ease;
+        z-index: 40;
+      }
+      .side-drawer.open { transform: translateY(0); }
+    }
+    .scrollbar-thin::-webkit-scrollbar { width: 6px; height: 6px; }
+    .scrollbar-thin::-webkit-scrollbar-thumb { background: var(--border); border-radius: 999px; }
+  </style>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased flex flex-col h-full">
+
+  <!-- Top Header Bar -->
+  <header class="shrink-0 bg-[var(--card)] border-b border-[var(--border)] px-3 sm:px-4 py-2 flex flex-wrap items-center justify-between gap-2 z-20">
+    <div class="flex items-center gap-2.5 min-w-0">
+      <div class="w-8 h-8 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] flex items-center justify-center font-bold text-sm shrink-0">⚓</div>
+      <div class="min-w-0">
+        <div class="flex items-center gap-2">
+          <h1 class="text-sm font-bold truncate">표류전쟁: 최후의 뗏목</h1>
+          <span class="text-xs px-1.5 py-0.5 rounded border border-[var(--border)] bg-[var(--content)] font-mono shrink-0">v5.2</span>
+        </div>
+        <p class="text-xs text-[var(--muted-foreground)] truncate">1800×1800 멀티바이옴 전술 지도 · 실시간 연동</p>
+      </div>
+    </div>
+
+    <!-- Live Status Pills -->
+    <div class="flex flex-wrap items-center gap-1.5 text-xs">
+      <span id="statusBadge" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-[var(--border)] bg-[var(--content)] font-medium">
+        <span id="statusDot" class="w-2 h-2 rounded-full bg-[var(--warning)]"></span>
+        <span id="statusText">오프라인 · 시뮬레이션</span>
+      </span>
+      <span class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--content)] font-mono tabular-nums">
+        <span class="text-red-500 font-semibold">레드</span> <span id="redScore">0</span> (<span id="redParts">0</span>/3)
+      </span>
+      <span class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--content)] font-mono tabular-nums">
+        <span class="text-blue-500 font-semibold">블루</span> <span id="blueScore">0</span> (<span id="blueParts">0</span>/3)
+      </span>
+      <span id="clockBadge" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--content)] font-mono tabular-nums">90:00</span>
+    </div>
+
+    <!-- Primary Actions -->
+    <div class="flex items-center gap-1.5 text-xs">
+      <button id="simToggle" class="px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--content)] hover:bg-[var(--secondary)] font-medium transition">
+        20인 시뮬레이션 ON
+      </button>
+      <button id="rulerToggle" class="px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--content)] hover:bg-[var(--secondary)] font-medium transition">
+        📏 거리 측정
+      </button>
+      <button id="resetViewBtn" class="px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--content)] hover:bg-[var(--secondary)] font-medium transition">
+        전체 보기
+      </button>
+      <button id="drawerToggleBtn" class="md:hidden px-2.5 py-1 rounded-md bg-[var(--primary)] text-[var(--primary-foreground)] font-medium">
+        거점 목록
+      </button>
+    </div>
+  </header>
+
+  <!-- Main Workspace -->
+  <div class="flex-1 flex min-h-0 relative overflow-hidden">
+
+    <!-- Map Canvas Container -->
+    <main class="flex-1 relative min-w-0 min-h-0 overflow-hidden bg-[var(--content)]">
+      <canvas id="mapCanvas"></canvas>
+
+      <!-- Layer Controls Floating Bar -->
+      <div class="absolute top-2.5 left-2.5 right-2.5 md:right-auto flex flex-wrap gap-1 z-10 pointer-events-none">
+        <div class="pointer-events-auto flex flex-wrap items-center gap-1 bg-[var(--card)]/90 backdrop-blur border border-[var(--border)] rounded-lg p-1 shadow-sm text-xs">
+          <label class="layer-chip cursor-pointer select-none"><input type="checkbox" data-layer="terrain" checked class="sr-only" /><span class="inline-block px-2 py-0.5 rounded border border-transparent transition">지형</span></label>
+          <label class="layer-chip cursor-pointer select-none"><input type="checkbox" data-layer="roads" checked class="sr-only" /><span class="inline-block px-2 py-0.5 rounded border border-transparent transition">도로·송전</span></label>
+          <label class="layer-chip cursor-pointer select-none"><input type="checkbox" data-layer="monuments" checked class="sr-only" /><span class="inline-block px-2 py-0.5 rounded border border-transparent transition">모뉴먼트</span></label>
+          <label class="layer-chip cursor-pointer select-none"><input type="checkbox" data-layer="rad" checked class="sr-only" /><span class="inline-block px-2 py-0.5 rounded border border-transparent transition">방사능</span></label>
+          <label class="layer-chip cursor-pointer select-none"><input type="checkbox" data-layer="routes" class="sr-only" /><span class="inline-block px-2 py-0.5 rounded border border-transparent transition">카드키 루트</span></label>
+          <label class="layer-chip cursor-pointer select-none"><input type="checkbox" data-layer="resources" checked class="sr-only" /><span class="inline-block px-2 py-0.5 rounded border border-transparent transition">자원·잠수</span></label>
+          <label class="layer-chip cursor-pointer select-none"><input type="checkbox" data-layer="grid" checked class="sr-only" /><span class="inline-block px-2 py-0.5 rounded border border-transparent transition">격자</span></label>
+          <label class="layer-chip cursor-pointer select-none"><input type="checkbox" data-layer="live" checked class="sr-only" /><span class="inline-block px-2 py-0.5 rounded border border-transparent transition">실시간</span></label>
+        </div>
+      </div>
+
+      <!-- Ruler Info Card -->
+      <div id="rulerCard" class="hidden absolute top-14 left-2.5 bg-[var(--card)]/95 backdrop-blur border border-[var(--border)] rounded-lg px-3 py-2 text-xs shadow-md z-10 max-w-xs">
+        <div class="font-semibold mb-1 flex items-center justify-between gap-4">
+          <span>📏 거리 · 이동 시간 측정</span>
+          <button id="rulerClearBtn" class="text-[var(--muted-foreground)] hover:text-[var(--foreground)]">초기화</button>
+        </div>
+        <div id="rulerInfo" class="text-[var(--muted-foreground)]">지도에서 첫 번째 지점을 클릭하세요.</div>
+      </div>
+
+      <!-- Terrain Rendering Overlay -->
+      <div id="loadingOverlay" class="absolute inset-0 bg-[var(--background)]/80 backdrop-blur-sm flex items-center justify-center z-30">
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl px-5 py-4 text-center shadow-lg">
+          <div class="text-sm font-semibold mb-1">1800×1800 군도 지형 렌더링 중…</div>
+          <div class="text-xs text-[var(--muted-foreground)]">멀티바이옴 지형 엔진 · 하천 · 해저 수심 계산 중</div>
+        </div>
+      </div>
+
+      <!-- Bottom Cursor & Legend Overlay -->
+      <div class="absolute bottom-2.5 left-2.5 right-2.5 flex flex-wrap items-end justify-between gap-2 pointer-events-none z-10">
+        <div class="pointer-events-auto bg-[var(--card)]/92 backdrop-blur border border-[var(--border)] rounded-lg px-3 py-1.5 text-xs font-mono tabular-nums flex flex-wrap items-center gap-x-3 gap-y-0.5 shadow-sm">
+          <span id="coordReadout">X: 0  Z: 0  Y: 72</span>
+          <span id="biomeReadout" class="font-sans text-[var(--muted-foreground)]">온대 숲</span>
+          <span id="zoomReadout" class="text-[var(--muted-foreground)]">100%</span>
+        </div>
+
+        <div class="pointer-events-auto hidden sm:flex items-center gap-2 bg-[var(--card)]/92 backdrop-blur border border-[var(--border)] rounded-lg px-2.5 py-1.5 text-xs shadow-sm">
+          <span class="inline-flex items-center gap-1"><i class="w-2.5 h-2.5 rounded-full bg-emerald-500 inline-block"></i>그린</span>
+          <span class="inline-flex items-center gap-1"><i class="w-2.5 h-2.5 rounded-full bg-sky-500 inline-block"></i>블루</span>
+          <span class="inline-flex items-center gap-1"><i class="w-2.5 h-2.5 rounded-full bg-rose-500 inline-block"></i>레드</span>
+          <span class="inline-flex items-center gap-1"><i class="w-2.5 h-2.5 rounded-full bg-amber-400 inline-block"></i>해킹</span>
+          <span class="inline-flex items-center gap-1"><i class="w-2.5 h-2.5 rounded-full bg-orange-500 inline-block"></i>방사능</span>
+        </div>
+      </div>
+
+      <!-- Zoom Buttons -->
+      <div class="absolute bottom-14 right-2.5 flex flex-col gap-1 z-10">
+        <button id="zoomInBtn" class="w-8 h-8 rounded-md bg-[var(--card)]/92 border border-[var(--border)] hover:bg-[var(--secondary)] font-bold text-base leading-none shadow-sm">+</button>
+        <button id="zoomOutBtn" class="w-8 h-8 rounded-md bg-[var(--card)]/92 border border-[var(--border)] hover:bg-[var(--secondary)] font-bold text-base leading-none shadow-sm">−</button>
+      </div>
+    </main>
+
+    <!-- Right / Mobile Bottom Sheet Sidebar -->
+    <aside id="sideDrawer" class="side-drawer w-80 shrink-0 bg-[var(--card)] border-l border-[var(--border)] flex flex-col min-h-0">
+      <div class="p-3 border-b border-[var(--border)] space-y-2 shrink-0">
+        <div class="flex items-center justify-between">
+          <h2 class="text-xs font-bold uppercase tracking-wide text-[var(--muted-foreground)]">거점 · 전술 정보</h2>
+          <button id="drawerCloseBtn" class="md:hidden text-xs px-2 py-0.5 rounded border border-[var(--border)]">닫기</button>
+        </div>
+        <input id="searchInput" type="text" placeholder="거점 검색 (예: 오일리그, 레드, 유황)…"
+               class="w-full px-2.5 py-1.5 rounded-md border border-[var(--border)] bg-[var(--background)] text-xs focus:outline-none focus:ring-1 focus:ring-[var(--primary)]" />
+        <div class="flex gap-1 overflow-x-auto text-xs pb-0.5">
+          <button data-filter="all" class="filter-btn px-2 py-0.5 rounded bg-[var(--primary)] text-[var(--primary-foreground)] whitespace-nowrap">전체</button>
+          <button data-filter="monument" class="filter-btn px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)] whitespace-nowrap">모뉴먼트</button>
+          <button data-filter="base" class="filter-btn px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)] whitespace-nowrap">팀 기지</button>
+          <button data-filter="resource" class="filter-btn px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)] whitespace-nowrap">자원·잠수</button>
+        </div>
+      </div>
+
+      <!-- Selected POI Detail Panel -->
+      <div id="poiDetail" class="p-3 border-b border-[var(--border)] bg-[var(--content)]/60 shrink-0">
+        <div class="text-xs text-[var(--muted-foreground)]">목록이나 지도 위 아이콘을 클릭하면 상세 스펙과 좌표로 이동합니다.</div>
+      </div>
+
+      <!-- Scrollable POI List -->
+      <div id="poiList" class="flex-1 overflow-y-auto scrollbar-thin p-2 space-y-1 min-h-0"></div>
+
+      <!-- Live Events Feed Footer -->
+      <div class="shrink-0 border-t border-[var(--border)] p-2.5 bg-[var(--content)]/40 space-y-1 text-xs">
+        <div class="font-semibold flex items-center justify-between">
+          <span>실시간 전황</span>
+          <span id="liveFeedMeta" class="text-[var(--muted-foreground)] font-mono">1초 갱신</span>
+        </div>
+        <div id="liveFeed" class="text-[var(--muted-foreground)] space-y-0.5 max-h-20 overflow-y-auto scrollbar-thin">
+          <div>• 대기 중…</div>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+<script>
+(() => {
+  // =========================================================================
+  // 1. RustTerrain.java 100% 동일 지형·하천·멀티바이옴 엔진 포팅
+  // =========================================================================
+  const SEA_LEVEL = 63;
+  const WORLD_BORDER_RADIUS = 900;
+  const MAIN_ISLAND_RADIUS = 300;
+  const RING_ROAD_RADIUS = 175;
+  const CLAN_ISLAND_X = 700;
+  const CLAN_ISLAND_RADIUS = 60;
+  const FARM_ISLAND_RADIUS = 44;
+
+  const FARM_ISLANDS = [
+    [-430, -280],
+    [-430, 280],
+    [430, -280],
+    [430, 280]
+  ];
+  const DIVING_SITES = [
+    [-300, -420],
+    [300, -420],
+    [-300, 420],
+    [300, 420],
+    [-500, -500],
+    [500, 500]
+  ];
+  const HELI_WAYPOINTS = [
+    [0, 0], [205, 20], [115, -160], [-115, -160], [-205, 20], [0, 268], [0, -268]
+  ];
+  const PYLONS = [
+    [160, -10], [95, -24], [36, -34], [-45, -36], [-125, -28], [-165, -8],
+    [85, -102], [-85, -102], [0, -135], [18, 142]
+  ];
+  const WIRES = [[0,1],[1,2],[2,3],[3,4],[4,5],[1,6],[4,7],[6,8],[7,8],[2,9]];
+  const SPOKES = [
+    [0, 175, 0, 32],
+    [0, -175, 0, -252],
+    [175, 0, 185, 20],
+    [-175, 0, -185, 20],
+    [102, -142, 115, -145],
+    [-102, -142, -115, -145],
+    [0, 175, 0, 248],
+    [124, 124, 140, 135]
+  ];
+
+  const BIOME_NAMES = {
+    SNOW_PEAK: "설산 봉우리 (극저온)",
+    SNOW_TAIGA: "설원 침엽수림 (저온)",
+    DESERT: "사막 (낮 폭염 · 수분 2배)",
+    BADLANDS: "메사 단층지대 (낮 폭염)",
+    TEMPERATE_FOREST: "온대 숲",
+    BEACH: "해변",
+    RIVER: "하천",
+    OCEAN: "심해",
+    WARM_CORAL_OCEAN: "산호초 해역"
+  };
+
+  function fbm(x, z) {
+    return Math.sin(x * 0.017) * Math.cos(z * 0.016) * 0.45
+         + Math.sin(x * 0.038 + 1.3) * Math.sin(z * 0.035 - 0.9) * 0.28
+         + Math.cos((x - z) * 0.072 + 0.5) * 0.17
+         + Math.sin(x * 0.13 + z * 0.11) * 0.10;
+  }
+  function ridgedNoise(x, z) {
+    const n1 = 1.0 - Math.abs(Math.sin(x * 0.024 + z * 0.011) * Math.cos(z * 0.026 - x * 0.008));
+    const n2 = 1.0 - Math.abs(Math.sin(x * 0.052 - z * 0.044 + 1.4));
+    return Math.pow(n1, 1.8) * 0.7 + Math.pow(n2, 2.0) * 0.3;
+  }
+  function smoothstep(e0, e1, x) {
+    const t = Math.max(0.0, Math.min(1.0, (x - e0) / (e1 - e0)));
+    return t * t * (3.0 - 2.0 * t);
+  }
+  function getRiverFactor(wx, wz) {
+    if (wz < -175 || wz > 285 || wx < -160 || wx > 165) return 0.0;
+    if (Math.hypot(wx, wz) < 54.0) return 0.0;
+    const t = (wz + 155.0) / 420.0;
+    if (t < 0.0 || t > 1.0) return 0.0;
+    const riverX = -68.0 + t * 146.0 + Math.sin(t * Math.PI * 2.4) * 32.0 - Math.sin(t * Math.PI) * 34.0;
+    const dist = Math.abs(wx - riverX);
+    const halfW = 5.2 + t * 2.2 + Math.sin(wz * 0.06) * 0.8;
+    if (dist > halfW + 5.5) return 0.0;
+    return 1.0 - smoothstep(halfW * 0.45, halfW + 5.5, dist);
+  }
+  function getOceanFloorY(wx, wz) {
+    const ridge = Math.sin(wx * 0.025) * Math.cos(wz * 0.025) * 3.8
+                + Math.sin((wx - wz) * 0.06) * 1.8
+                + Math.cos((wx + wz) * 0.09) * 0.8;
+    return Math.max(44, Math.min(54, Math.round(48.8 + ridge)));
+  }
+  function getSurfaceY(wx, wz) {
+    const baseFloor = getOceanFloorY(wx, wz);
+    let bestLand = -999.0;
+
+    const dMain = Math.hypot(wx, wz) + fbm(wx, wz) * 34.0 + Math.sin(Math.atan2(wz, wx) * 5.0) * 14.0;
+    if (dMain < MAIN_ISLAND_RADIUS + 20.0) {
+      const norm = Math.max(0.0, 1.0 - dMain / MAIN_ISLAND_RADIUS);
+      const plateau = Math.min(1.0, Math.pow(norm, 0.52) * 1.18);
+      let h = plateau * 12.0 + (norm > 0.12 ? fbm(wx * 1.4, wz * 1.4) * 4.2 : 0.0);
+
+      if (wz < -55 && norm > 0.15) {
+        const mWeight = smoothstep(-55.0, -155.0, wz) * smoothstep(235.0, 75.0, Math.abs(wx));
+        const dAir = Math.hypot(wx - 115, wz + 160);
+        const dSat = Math.hypot(wx + 115, wz + 160);
+        const dLH = Math.hypot(wx, wz + 268);
+        const mCut = smoothstep(40.0, 78.0, dAir) * smoothstep(36.0, 70.0, dSat) * smoothstep(30.0, 56.0, dLH);
+        h += (14.0 + ridgedNoise(wx, wz) * 26.0) * mWeight * mCut * smoothstep(0.12, 0.48, norm);
+      }
+      if (wx > 70 && wz > -120 && norm > 0.18) {
+        const mesaW = smoothstep(70.0, 145.0, wx) * smoothstep(0.16, 0.45, norm);
+        const rawMesa = (fbm(wx * 0.9 + 50, wz * 0.9) * 0.5 + 0.5) * 10.0;
+        const stepped = Math.floor(rawMesa / 3.0) * 3.0;
+        const ppCut = smoothstep(38.0, 68.0, Math.hypot(wx - 205, wz - 20));
+        h += stepped * mesaW * ppCut * 0.65;
+      }
+      const dDome = Math.hypot(wx, wz);
+      if (dDome < 65.0) {
+        const flat = 1.0 - smoothstep(32.0, 65.0, dDome);
+        h = h * (1.0 - flat) + 8.5 * flat;
+      }
+      const river = getRiverFactor(wx, wz);
+      if (river > 0.0) h = h * (1.0 - river) + (-3.2) * river;
+
+      const landY = SEA_LEVEL + h;
+      if (landY > bestLand) bestLand = landY;
+    }
+
+    for (const sx of [-CLAN_ISLAND_X, CLAN_ISLAND_X]) {
+      const d = Math.hypot(wx - sx, wz) + fbm(wx * 1.6, wz * 1.6) * 7.5;
+      if (d < CLAN_ISLAND_RADIUS + 8.0) {
+        const norm = Math.max(0.0, 1.0 - d / CLAN_ISLAND_RADIUS);
+        const h = Math.min(1.0, Math.pow(norm, 0.55) * 1.2) * 7.5 + (norm > 0.25 ? fbm(wx * 2.2, wz * 2.2) * 1.4 : 0.0);
+        const landY = SEA_LEVEL + h;
+        if (landY > bestLand) bestLand = landY;
+      }
+    }
+
+    for (const fi of FARM_ISLANDS) {
+      const d = Math.hypot(wx - fi[0], wz - fi[1]) + fbm(wx * 1.8, wz * 1.8) * 6.5;
+      if (d < FARM_ISLAND_RADIUS + 8.0) {
+        const norm = Math.max(0.0, 1.0 - d / FARM_ISLAND_RADIUS);
+        const h = Math.min(1.0, Math.pow(norm, 0.54) * 1.15) * 9.0 + (norm > 0.2 ? fbm(wx * 2.1, wz * 2.1) * 2.0 : 0.0);
+        const landY = SEA_LEVEL + h;
+        if (landY > bestLand) bestLand = landY;
+      }
+    }
+
+    if (bestLand > -500.0) {
+      const y = Math.round(bestLand);
+      return y <= baseFloor ? baseFloor : Math.min(SEA_LEVEL + 52, y);
+    }
+    return baseFloor;
+  }
+  function getZoneBiome(wx, wz, yVal) {
+    const y = yVal !== undefined ? yVal : getSurfaceY(wx, wz);
+    if (y <= SEA_LEVEL) {
+      if (Math.hypot(wx, wz) <= MAIN_ISLAND_RADIUS + 18 && getRiverFactor(wx, wz) > 0.45) return "RIVER";
+      for (const ds of DIVING_SITES) {
+        if (Math.hypot(wx - ds[0], wz - ds[1]) < 42.0) return "WARM_CORAL_OCEAN";
+      }
+      return "OCEAN";
+    }
+    if (y <= SEA_LEVEL + 2) return "BEACH";
+    if (Math.hypot(wx + 430, wz + 280) < 60.0) return "SNOW_TAIGA";
+    if (Math.hypot(wx + 430, wz - 280) < 60.0) return "BADLANDS";
+    if (Math.hypot(wx - 430, wz + 280) < 60.0) return "TEMPERATE_FOREST";
+    if (Math.hypot(wx - 430, wz - 280) < 60.0) return "DESERT";
+    if (Math.hypot(wx + CLAN_ISLAND_X, wz) < 76.0) return "TEMPERATE_FOREST";
+    if (Math.hypot(wx - CLAN_ISLAND_X, wz) < 76.0) return "DESERT";
+
+    const n = fbm(wx * 0.8 + 120, wz * 0.8 - 80) * 18.0;
+    if (wz < -78 + n || y >= SEA_LEVEL + 24) return y >= SEA_LEVEL + 20 ? "SNOW_PEAK" : "SNOW_TAIGA";
+    if (wx > 88 + n && wz > -100) return (y >= SEA_LEVEL + 13 || (wx > 175 && wz > 85)) ? "BADLANDS" : "DESERT";
+    return "TEMPERATE_FOREST";
+  }
+
+  // =========================================================================
+  // 2. POI 데이터셋 (WorldBuilder.java 실제 좌표·방사능 반경·보급 스펙)
+  // =========================================================================
+  const POIS = [
+    { id: "dome", name: "더 돔", cat: "monument", x: 0, z: 0, icon: "🌐", tier: "hack", rad: 34, radRate: 2.2, color: "#f59e0b", summary: "R=24m 지오데식 돔 · 4방위 출입구 · 해킹 상자 · 탈출 부품" },
+    { id: "powerplant", name: "파워 플랜트", cat: "monument", x: 205, z: 20, icon: "🏭", tier: "blue", rad: 38, radRate: 2.6, color: "#0ea5e9", summary: "쌍곡선 냉각탑 36m/30m · 블루 카드키 · 퓨즈 박스 · 분쇄기" },
+    { id: "silo", name: "미사일 사일로", cat: "monument", x: -205, z: 20, icon: "🚀", tier: "red", rad: 36, radRate: 3.0, color: "#ef4444", summary: "깊이 18m 지하 벙커 · 레드 카드키 · 중장갑 과학자" },
+    { id: "airfield", name: "군용 비행장", cat: "monument", x: 115, z: -160, icon: "✈️", tier: "green", rad: 0, radRate: 0, color: "#10b981", summary: "68m 활주로 · 격납고 2동 · 3층 관제탑 · 그린 카드키" },
+    { id: "satellite", name: "위성 안테나 기지", cat: "monument", x: -115, z: -160, icon: "📡", tier: "green", rad: 26, radRate: 1.8, color: "#10b981", summary: "19m 경사 파라볼릭 접시 2기 · 그린 카드키 · 분쇄기" },
+    { id: "lighthouse", name: "해안 폐등대", cat: "monument", x: 0, z: -268, icon: "🗼", tier: "green", rad: 0, radRate: 0, color: "#10b981", summary: "34m 해안 등대 · 난파선 도크 · 그린 카드키" },
+    { id: "harbor", name: "남부 대형 항구", cat: "monument", x: 0, z: 268, icon: "⚓", tier: "none", rad: 0, radRate: 0, color: "#64748b", summary: "A-프레임 갠트리 크레인 2기 · 박공 창고 · 분쇄기 · 상자" },
+    { id: "oilrig", name: "대형 석유 시추선", cat: "monument", x: 0, z: -640, icon: "🛢️", tier: "red", rad: 36, radRate: 2.4, color: "#dc2626", summary: "5층 해상 플랫폼 · 레드 카드키 · 해킹 상자 · 중장갑 과학자" },
+    { id: "cargoship", name: "대형 카고십", cat: "monument", x: 0, z: 640, icon: "🚢", tier: "hack", rad: 0, radRate: 0, color: "#0284c7", summary: "76×19m 화물선 · 4단 선교 · 해킹 상자 · 중장갑 과학자" },
+    { id: "gas", name: "폐주유소", cat: "monument", x: 140, z: 135, icon: "⛽", tier: "none", rad: 0, radRate: 0, color: "#94a3b8", summary: "도로변 서브 거점 · 편의점 상자 · 배럴 · 폐차" },
+    { id: "crash", name: "추락 군용 수송기", cat: "monument", x: -140, z: 135, icon: "🛩️", tier: "none", rad: 0, radRate: 0, color: "#94a3b8", summary: "충돌 크레이터 · 꺾인 주익 잔해 · 필드 상자" },
+    { id: "red_base", name: "레드 크루 컴파운드", cat: "base", x: -700, z: 0, icon: "🚩", tier: "red", rad: 0, radRate: 0, color: "#ef4444", summary: "팔각 요새 · 문루 망루 · 보트 6척 · 삼동선 기함(-648, 0)" },
+    { id: "blue_base", name: "블루 크루 컴파운드", cat: "base", x: 700, z: 0, icon: "⚑", tier: "blue", rad: 0, radRate: 0, color: "#3b82f6", summary: "팔각 요새 · 문루 망루 · 보트 6척 · 삼동선 기함(+648, 0)" },
+    { id: "farm_nw", name: "설원 벌목 섬", cat: "resource", x: -430, z: -280, icon: "🌲", tier: "none", rad: 0, radRate: 0, color: "#6ee7b7", summary: "제재소 톱날 · 통나무 더미 · 필드 상자 3 · 배럴 10" },
+    { id: "farm_sw", name: "유황 채석장", cat: "resource", x: -430, z: 280, icon: "⛏️", tier: "none", rad: 0, radRate: 0, color: "#facc15", summary: "계단식 채석장 · 데릭 크레인 · 유황 광맥 · 상자 3" },
+    { id: "farm_ne", name: "통신 초소", cat: "resource", x: 430, z: -280, icon: "📶", tier: "none", rad: 0, radRate: 0, color: "#c084fc", summary: "22m 가이와이어 통신 탑 · 발전기 창고 · 상자 3" },
+    { id: "farm_se", name: "난파선 만", cat: "resource", x: 430, z: 280, icon: "🪵", tier: "none", rad: 0, radRate: 0, color: "#fb923c", summary: "해안 대형 반파 목선 · 표류 캠프 · 상자 3" },
+    ...DIVING_SITES.map((d, i) => ({
+      id: `dive_${i}`, name: `심해 산호 난파선 #${i+1}`, cat: "resource", x: d[0], z: d[1], icon: "🤿", tier: "none", rad: 0, radRate: 0, color: "#2dd4bf",
+      summary: "수심 15m 산호초 잠수 보급 상자 · 블루 카드키 / 퓨즈 확률"
+    }))
+  ];
+
+  // =========================================================================
+  // 3. 오프스크린 900×900 힐셰이드 지형 텍스처 생성
+  // =========================================================================
+  const TERRAIN_RES = 900;
+  const terrainCanvas = document.createElement("canvas");
+  terrainCanvas.width = TERRAIN_RES;
+  terrainCanvas.height = TERRAIN_RES;
+  const tctx = terrainCanvas.getContext("2d");
+
+  function biomeRgb(b, y) {
+    if (b === "RIVER") return [44, 130, 178];
+    if (b === "WARM_CORAL_OCEAN") {
+      const d = Math.max(0, Math.min(1, (SEA_LEVEL - y) / 16));
+      return [34 + (1 - d) * 26, 152 + (1 - d) * 32, 186 + (1 - d) * 24];
+    }
+    if (b === "OCEAN") {
+      const d = Math.max(0, Math.min(1, (SEA_LEVEL - y) / 19));
+      return [Math.round(32 - d * 18), Math.round(96 - d * 42), Math.round(148 - d * 48)];
+    }
+    if (b === "BEACH") return [214, 196, 148];
+    if (b === "SNOW_PEAK") return y > SEA_LEVEL + 30 ? [242, 246, 250] : [188, 198, 210];
+    if (b === "SNOW_TAIGA") return [184, 204, 196];
+    if (b === "DESERT") return [216, 186, 122];
+    if (b === "BADLANDS") {
+      const band = Math.abs(Math.floor(y)) % 4;
+      if (band === 0) return [178, 86, 62];
+      if (band === 1) return [204, 118, 72];
+      if (band === 2) return [162, 102, 82];
+      return [198, 148, 84];
+    }
+    // TEMPERATE_FOREST
+    const elev = Math.max(0, Math.min(1, (y - SEA_LEVEL - 2) / 18));
+    return [Math.round(78 + elev * 18), Math.round(126 + elev * 14), Math.round(66 + elev * 8)];
+  }
+
+  function bakeTerrain() {
+    const img = tctx.createImageData(TERRAIN_RES, TERRAIN_RES);
+    const data = img.data;
+    const hGrid = new Float32Array(TERRAIN_RES * TERRAIN_RES);
+
+    for (let pz = 0; pz < TERRAIN_RES; pz++) {
+      const wz = -900 + pz * 2;
+      for (let px = 0; px < TERRAIN_RES; px++) {
+        const wx = -900 + px * 2;
+        hGrid[pz * TERRAIN_RES + px] = getSurfaceY(wx, wz);
+      }
+    }
+
+    for (let pz = 0; pz < TERRAIN_RES; pz++) {
+      const wz = -900 + pz * 2;
+      for (let px = 0; px < TERRAIN_RES; px++) {
+        const wx = -900 + px * 2;
+        const idx = pz * TERRAIN_RES + px;
+        const y = hGrid[idx];
+        const b = getZoneBiome(wx, wz, y);
+        const rgb = biomeRgb(b, y);
+
+        // Hillshade (북서쪽 광원)
+        const hL = hGrid[pz * TERRAIN_RES + Math.max(0, px - 1)];
+        const hR = hGrid[pz * TERRAIN_RES + Math.min(TERRAIN_RES - 1, px + 1)];
+        const hU = hGrid[Math.max(0, pz - 1) * TERRAIN_RES + px];
+        const hD = hGrid[Math.min(TERRAIN_RES - 1, pz + 1) * TERRAIN_RES + px];
+        const shade = y > SEA_LEVEL ? (1.0 + ((hL - hR) * 0.08 + (hU - hD) * 0.08)) : (1.0 + ((hL - hR) * 0.025 + (hU - hD) * 0.025));
+        const clamped = Math.max(0.62, Math.min(1.28, shade));
+
+        // 얕은 해안선 하이라이트
+        let edgeGlow = 0;
+        if (y === SEA_LEVEL || y === SEA_LEVEL - 1) edgeGlow = 14;
+
+        const o = idx * 4;
+        data[o]     = Math.max(0, Math.min(255, Math.round(rgb[0] * clamped + edgeGlow)));
+        data[o + 1] = Math.max(0, Math.min(255, Math.round(rgb[1] * clamped + edgeGlow)));
+        data[o + 2] = Math.max(0, Math.min(255, Math.round(rgb[2] * clamped + edgeGlow)));
+        data[o + 3] = 255;
+      }
+    }
+    tctx.putImageData(img, 0, 0);
+  }
+
+  // =========================================================================
+  // 4. 뷰포트, 카메라 팬/줌, 렌더링 & 레이어 제어
+  // =========================================================================
+  const canvas = document.getElementById("mapCanvas");
+  const ctx = canvas.getContext("2d");
+  let cam = { x: 0, z: 0, scale: 0.48 }; // scale: CSS px per world block
+  let targetCam = null;
+  let selectedPoi = null;
+  let activeFilter = "all";
+  let searchQuery = "";
+  let measureMode = false;
+  let measurePts = [];
+
+  const layers = {
+    terrain: true, roads: true, monuments: true, rad: true,
+    routes: false, resources: true, grid: true, live: true
+  };
+
+  function worldToScreen(wx, wz) {
+    const w = canvas.clientWidth, h = canvas.clientHeight;
+    return [w / 2 + (wx - cam.x) * cam.scale, h / 2 + (wz - cam.z) * cam.scale];
+  }
+  function screenToWorld(sx, sy) {
+    const w = canvas.clientWidth, h = canvas.clientHeight;
+    return [cam.x + (sx - w / 2) / cam.scale, cam.z + (sy - h / 2) / cam.scale];
+  }
+  function fitWorld() {
+    const w = canvas.clientWidth || 800, h = canvas.clientHeight || 600;
+    cam.x = 0; cam.z = 0;
+    cam.scale = Math.max(0.18, Math.min(w, h) / 1860);
+    targetCam = null;
+    updateZoomLabel();
+    draw();
+  }
+  function flyTo(wx, wz, scale) {
+    targetCam = { x: wx, z: wz, scale: Math.max(0.25, Math.min(3.5, scale)) };
+  }
+  function updateZoomLabel() {
+    document.getElementById("zoomReadout").textContent = Math.round(cam.scale * 200) + "%";
+  }
+
+  function resizeCanvas() {
+    const rect = canvas.parentElement.getBoundingClientRect();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.max(1, Math.floor(rect.width * dpr));
+    canvas.height = Math.max(1, Math.floor(rect.height * dpr));
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    draw();
+  }
+
+  function isLightTheme() {
+    return document.documentElement.classList.contains("light");
+  }
+
+  // =========================================================================
+  // 5. 실시간 상태 (/api/state 연동 + 20인 경기 시뮬레이션 모드)
+  // =========================================================================
+  let liveConnected = false;
+  let simEnabled = true;
+  let simTick = 0;
+  let liveState = {
+    running: true, elapsed: 1420, total: 5400,
+    redScore: 840, blueScore: 760, redTier: 3, blueTier: 2,
+    redParts: 1, blueParts: 1, launching: null, launchCountdown: 0,
+    storm: false, airdrop: { x: 112, z: -48 },
+    players: [], helis: [{ x: 115, z: -160 }],
+    hacks: [{ key: "hack_oilrig", x: 0, z: -640, sec: 64 }],
+    heliCrates: [], pings: []
+  };
+
+  const simSquads = [
+    ...Array.from({ length: 10 }, (_, i) => ({
+      name: `RED_${i + 1}`, team: "RED",
+      phase: i * 0.63, radius: 140 + (i % 4) * 145, speed: 0.008 + (i % 3) * 0.004,
+      cx: i < 4 ? -320 : 0, cz: i < 4 ? 0 : (i % 2 === 0 ? -120 : 120)
+    })),
+    ...Array.from({ length: 10 }, (_, i) => ({
+      name: `BLUE_${i + 1}`, team: "BLUE",
+      phase: i * 0.63 + 3.1, radius: 140 + (i % 4) * 145, speed: 0.008 + (i % 3) * 0.004,
+      cx: i < 4 ? 320 : 0, cz: i < 4 ? 0 : (i % 2 === 0 ? 140 : -140)
+    }))
+  ];
+
+  function updateSimState() {
+    simTick++;
+    const t = simTick;
+    // 헬기 7대 모뉴먼트 웨이포인트 순회
+    const wpSeg = 32;
+    const totalWp = HELI_WAYPOINTS.length;
+    const idxA = Math.floor(t / wpSeg) % totalWp;
+    const idxB = (idxA + 1) % totalWp;
+    const f = (t % wpSeg) / wpSeg;
+    const hx = HELI_WAYPOINTS[idxA][0] + (HELI_WAYPOINTS[idxB][0] - HELI_WAYPOINTS[idxA][0]) * f;
+    const hz = HELI_WAYPOINTS[idxA][1] + (HELI_WAYPOINTS[idxB][1] - HELI_WAYPOINTS[idxA][1]) * f;
+
+    liveState = {
+      running: true,
+      elapsed: 1420 + t,
+      total: 5400,
+      redScore: 840 + Math.floor(t / 12) * 15,
+      blueScore: 760 + Math.floor(t / 14) * 15,
+      redTier: 3, blueTier: 2,
+      redParts: 1, blueParts: 1,
+      launching: null, launchCountdown: 0,
+      storm: (t % 120) > 95,
+      airdrop: { x: 112, z: -48 },
+      helis: [{ x: hx, z: hz }],
+      hacks: [{ key: "hack_oilrig", x: 0, z: -640, sec: 90 - (t % 90) }],
+      heliCrates: [],
+      pings: [
+        { team: "RED", sender: "RED_3", note: "오일리그 집결", x: -45, z: -560, sec: 15 - (t % 15) },
+        { team: "BLUE", sender: "BLUE_2", note: "비행장 교전", x: 115, z: -150, sec: 15 - ((t + 7) % 15) }
+      ],
+      players: simSquads.map(s => ({
+        name: s.name, team: s.team,
+        x: Math.max(-840, Math.min(840, s.cx + Math.cos(s.phase + t * s.speed) * s.radius)),
+        z: Math.max(-840, Math.min(840, s.cz + Math.sin(s.phase + t * s.speed * 1.15) * (s.radius * 0.72))),
+        hp: 20, wounded: false
+      }))
+    };
+    renderStatusUI();
+  }
+
+  async function pollServer() {
+    if (window.location.protocol === "http:" || window.location.protocol === "https:") {
+      try {
+        const res = await fetch("/api/state", { cache: "no-store" });
+        if (res.ok) {
+          const json = await res.json();
+          liveConnected = true;
+          liveState = json;
+          renderStatusUI();
+          draw();
+          return;
+        }
+      } catch (_) {
+        liveConnected = false;
+      }
+    }
+    if (simEnabled) updateSimState();
+    else renderStatusUI();
+    draw();
+  }
+
+  function fmtTime(sec) {
+    const s = Math.max(0, Math.floor(sec));
+    const m = Math.floor(s / 60);
+    const r = s % 60;
+    return String(m).padStart(2, "0") + ":" + String(r).padStart(2, "0");
+  }
+
+  function renderStatusUI() {
+    const dot = document.getElementById("statusDot");
+    const txt = document.getElementById("statusText");
+    if (liveConnected) {
+      dot.style.background = "var(--success)";
+      txt.textContent = liveState.running ? "실시간 서버 연동 · 진행 중" : "실시간 서버 연동 · 대기 중";
+    } else if (simEnabled) {
+      dot.style.background = "var(--warning)";
+      txt.textContent = "독립 뷰어 · 시뮬레이션";
+    } else {
+      dot.style.background = "var(--muted-foreground)";
+      txt.textContent = "정적 지도 모드";
+    }
+    document.getElementById("redScore").textContent = liveState.redScore || 0;
+    document.getElementById("blueScore").textContent = liveState.blueScore || 0;
+    document.getElementById("redParts").textContent = liveState.redParts || 0;
+    document.getElementById("blueParts").textContent = liveState.blueParts || 0;
+    const rem = Math.max(0, (liveState.total || 5400) - (liveState.elapsed || 0));
+    document.getElementById("clockBadge").textContent = fmtTime(rem);
+
+    const feed = [];
+    if (liveState.launching) {
+      feed.push(`<div class="text-amber-500 font-semibold">⚓ ${liveState.launching === "RED" ? "레드" : "블루"} 출항 카운트다운 ${fmtTime(liveState.launchCountdown)}</div>`);
+    }
+    if (liveState.storm) feed.push(`<div class="text-sky-400">⛈ 열대 폭풍우 진행 중 (황금 배럴 출현)</div>`);
+    if (liveState.hacks && liveState.hacks.length) {
+      for (const h of liveState.hacks) feed.push(`<div class="text-amber-400">🔓 해킹 진행 중 (${h.x}, ${h.z}) · ${h.sec}s</div>`);
+    }
+    if (liveState.helis && liveState.helis.length) {
+      const hl = liveState.helis[0];
+      feed.push(`<div class="text-rose-400">🚁 순찰 헬기 (${Math.round(hl.x)}, ${Math.round(hl.z)})</div>`);
+    }
+    if (liveState.airdrop) {
+      feed.push(`<div class="text-orange-400">✈ 보급 투하 (${liveState.airdrop.x}, ${liveState.airdrop.z})</div>`);
+    }
+    if (liveState.pings && liveState.pings.length) {
+      for (const pg of liveState.pings) {
+        feed.push(`<div>${pg.team === "RED" ? "🔴" : "🔵"} ${pg.sender}: ${pg.note} (${pg.x}, ${pg.z})</div>`);
+      }
+    }
+    document.getElementById("liveFeed").innerHTML = feed.length ? feed.join("") : "<div>• 특이 이벤트 없음</div>";
+  }
+
+  // =========================================================================
+  // 6. 메인 캔버스 드로잉
+  // =========================================================================
+  function draw() {
+    const w = canvas.clientWidth, h = canvas.clientHeight;
+    if (!w || !h) return;
+    const light = isLightTheme();
+    const now = performance.now();
+
+    ctx.clearRect(0, 0, w, h);
+    ctx.fillStyle = light ? "#cfe4f2" : "#0b1929";
+    ctx.fillRect(0, 0, w, h);
+
+    // 1) 지형 이미지
+    if (layers.terrain) {
+      const [x0, y0] = worldToScreen(-900, -900);
+      const size = 1800 * cam.scale;
+      ctx.imageSmoothingEnabled = true;
+      ctx.drawImage(terrainCanvas, x0, y0, size, size);
+    }
+
+    // 2) 전술 격자 (100m) + 월드 보더
+    if (layers.grid) {
+      ctx.strokeStyle = light ? "rgba(15, 23, 42, 0.14)" : "rgba(255, 255, 255, 0.10)";
+      ctx.lineWidth = 1;
+      for (let g = -900; g <= 900; g += 100) {
+        const [gx, gy0] = worldToScreen(g, -900);
+        const [, gy1] = worldToScreen(g, 900);
+        ctx.beginPath(); ctx.moveTo(gx, gy0); ctx.lineTo(gx, gy1); ctx.stroke();
+        const [hx0, hy] = worldToScreen(-900, g);
+        const [hx1] = worldToScreen(900, g);
+        ctx.beginPath(); ctx.moveTo(hx0, hy); ctx.lineTo(hx1, hy); ctx.stroke();
+      }
+      ctx.fillStyle = light ? "rgba(15,23,42,0.55)" : "rgba(226,232,240,0.55)";
+      ctx.font = "11px monospace";
+      if (cam.scale >= 0.35) {
+        for (let g = -800; g <= 800; g += 200) {
+          const [lx, ly] = worldToScreen(g, -885);
+          ctx.fillText(String(g), lx + 3, Math.max(54, ly + 12));
+        }
+      }
+    }
+    const [bx0, by0] = worldToScreen(-900, -900);
+    ctx.strokeStyle = "rgba(239, 68, 68, 0.65)";
+    ctx.lineWidth = 2;
+    ctx.setLineDash([8, 6]);
+    ctx.strokeRect(bx0, by0, 1800 * cam.scale, 1800 * cam.scale);
+    ctx.setLineDash([]);
+
+    // 3) 도로 · 교량 · 송전탑/케이블
+    if (layers.roads) {
+      // 순환 고속도로
+      ctx.beginPath();
+      for (let i = 0; i <= 180; i++) {
+        const rad = (i / 180) * Math.PI * 2;
+        const rr = RING_ROAD_RADIUS + Math.sin(rad * 3.0) * 5.0;
+        const [sx, sy] = worldToScreen(Math.cos(rad) * rr, Math.sin(rad) * rr);
+        if (i === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+      }
+      ctx.strokeStyle = "#1e293b";
+      ctx.lineWidth = Math.max(3.5, 7 * cam.scale);
+      ctx.stroke();
+      ctx.strokeStyle = "#facc15";
+      ctx.lineWidth = Math.max(0.8, 1.2 * cam.scale);
+      ctx.setLineDash([4, 4]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // 8개 방사형 도로
+      for (const [x0, z0, x1, z1] of SPOKES) {
+        const [sx0, sy0] = worldToScreen(x0, z0);
+        const [sx1, sy1] = worldToScreen(x1, z1);
+        ctx.strokeStyle = "#334155";
+        ctx.lineWidth = Math.max(2.5, 5.5 * cam.scale);
+        ctx.beginPath(); ctx.moveTo(sx0, sy0); ctx.lineTo(sx1, sy1); ctx.stroke();
+      }
+
+      // 고압 송전선
+      ctx.strokeStyle = "rgba(250, 204, 21, 0.55)";
+      ctx.lineWidth = 1.2;
+      for (const [a, b] of WIRES) {
+        const [ax, ay] = worldToScreen(PYLONS[a][0], PYLONS[a][1]);
+        const [bx, by] = worldToScreen(PYLONS[b][0], PYLONS[b][1]);
+        ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke();
+      }
+      ctx.fillStyle = "#f59e0b";
+      for (const [px, pz] of PYLONS) {
+        const [sx, sy] = worldToScreen(px, pz);
+        ctx.beginPath(); ctx.arc(sx, sy, Math.max(2, 3 * cam.scale), 0, Math.PI * 2); ctx.fill();
+      }
+    }
+
+    // 4) 키카드 진행 루트 (Green → Blue → Red)
+    if (layers.routes) {
+      const arrows = [
+        { from: [115, -160], to: [205, 20], col: "#10b981" },
+        { from: [-115, -160], to: [205, 20], col: "#10b981" },
+        { from: [0, -268], to: [205, 20], col: "#10b981" },
+        { from: [205, 20], to: [-205, 20], col: "#0ea5e9" },
+        { from: [205, 20], to: [0, -640], col: "#0ea5e9" }
+      ];
+      for (const ar of arrows) {
+        const [x0, y0] = worldToScreen(ar.from[0], ar.from[1]);
+        const [x1, y1] = worldToScreen(ar.to[0], ar.to[1]);
+        ctx.strokeStyle = ar.col;
+        ctx.lineWidth = 2.4;
+        ctx.setLineDash([7, 5]);
+        ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+        ctx.setLineDash([]);
+        const ang = Math.atan2(y1 - y0, x1 - x0);
+        const mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
+        ctx.fillStyle = ar.col;
+        ctx.beginPath();
+        ctx.moveTo(mx + Math.cos(ang) * 7, my + Math.sin(ang) * 7);
+        ctx.lineTo(mx + Math.cos(ang + 2.4) * 7, my + Math.sin(ang + 2.4) * 7);
+        ctx.lineTo(mx + Math.cos(ang - 2.4) * 7, my + Math.sin(ang - 2.4) * 7);
+        ctx.closePath(); ctx.fill();
+      }
+    }
+
+    // 5) 방사능 구역
+    if (layers.rad) {
+      for (const p of POIS) {
+        if (!p.rad) continue;
+        const [sx, sy] = worldToScreen(p.x, p.z);
+        const r = p.rad * cam.scale;
+        ctx.fillStyle = p.radRate >= 3 ? "rgba(239,68,68,0.18)" : "rgba(245,158,11,0.16)";
+        ctx.strokeStyle = p.radRate >= 3 ? "rgba(239,68,68,0.75)" : "rgba(245,158,11,0.75)";
+        ctx.lineWidth = 1.6;
+        ctx.setLineDash([5, 4]);
+        ctx.beginPath(); ctx.arc(sx, sy, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    }
+
+    // 6) 삼동선 기함 연결선 (±700 -> ±648)
+    for (const [bx, fx, col] of [[-700, -648, "#ef4444"], [700, 648, "#3b82f6"]]) {
+      const [sx0, sy0] = worldToScreen(bx, 0);
+      const [sx1, sy1] = worldToScreen(fx, 0);
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(sx0, sy0); ctx.lineTo(sx1, sy1); ctx.stroke();
+      ctx.fillStyle = col;
+      ctx.beginPath(); ctx.arc(sx1, sy1, Math.max(3, 5 * cam.scale), 0, Math.PI * 2); ctx.fill();
+    }
+
+    // 7) POI 마커
+    for (const p of POIS) {
+      if (p.cat === "monument" && !layers.monuments) continue;
+      if (p.cat === "resource" && !layers.resources) continue;
+      const [sx, sy] = worldToScreen(p.x, p.z);
+      if (sx < -40 || sx > w + 40 || sy < -40 || sy > h + 40) continue;
+
+      const isSel = selectedPoi && selectedPoi.id === p.id;
+      const r = p.cat === "resource" ? 10 : 13;
+      if (isSel) {
+        const pulse = r + 5 + Math.sin(now * 0.008) * 3;
+        ctx.strokeStyle = p.color;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath(); ctx.arc(sx, sy, pulse, 0, Math.PI * 2); ctx.stroke();
+      }
+      ctx.fillStyle = light ? "rgba(255,255,255,0.92)" : "rgba(15,23,42,0.88)";
+      ctx.strokeStyle = p.color;
+      ctx.lineWidth = isSel ? 2.8 : 2;
+      ctx.beginPath(); ctx.arc(sx, sy, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+
+      ctx.font = `${p.cat === "resource" ? 11 : 13}px sans-serif`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(p.icon, sx, sy + 0.5);
+
+      if (cam.scale >= 0.30 || p.cat === "base" || p.id === "oilrig" || p.id === "cargoship" || p.id === "dome" || isSel) {
+        ctx.font = "bold 12px sans-serif";
+        const tw = ctx.measureText(p.name).width;
+        ctx.fillStyle = light ? "rgba(255,255,255,0.82)" : "rgba(15,23,42,0.80)";
+        ctx.fillRect(sx - tw / 2 - 4, sy + r + 3, tw + 8, 16);
+        ctx.fillStyle = light ? "#0f172a" : "#f1f5f9";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "top";
+        ctx.fillText(p.name, sx, sy + r + 4);
+      }
+    }
+
+    // 8) 실시간 오버레이 (해킹, 에어드롭, 헬기, 팀 핑, 플레이어)
+    if (layers.live) {
+      const pulse = 0.5 + 0.5 * Math.sin(now * 0.009);
+      if (liveState.hacks) {
+        for (const hk of liveState.hacks) {
+          const [sx, sy] = worldToScreen(hk.x, hk.z);
+          ctx.strokeStyle = `rgba(250, 204, 21, ${0.5 + pulse * 0.5})`;
+          ctx.lineWidth = 2.5;
+          ctx.beginPath(); ctx.arc(sx, sy, 16 + pulse * 14, 0, Math.PI * 2); ctx.stroke();
+          ctx.fillStyle = "#facc15";
+          ctx.font = "bold 11px monospace";
+          ctx.textAlign = "center";
+          ctx.fillText(`🔓${hk.sec}s`, sx, sy - 20);
+        }
+      }
+      if (liveState.airdrop) {
+        const [sx, sy] = worldToScreen(liveState.airdrop.x, liveState.airdrop.z);
+        ctx.strokeStyle = "#fb923c";
+        ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(sx, sy, 12 + pulse * 8, 0, Math.PI * 2); ctx.stroke();
+        ctx.font = "14px sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("✈", sx, sy);
+      }
+      if (liveState.pings) {
+        for (const pg of liveState.pings) {
+          const [sx, sy] = worldToScreen(pg.x, pg.z);
+          const col = pg.team === "RED" ? "239,68,68" : "59,130,246";
+          ctx.strokeStyle = `rgba(${col}, ${0.4 + pulse * 0.55})`;
+          ctx.lineWidth = 2.2;
+          ctx.beginPath(); ctx.arc(sx, sy, 8 + pulse * 18, 0, Math.PI * 2); ctx.stroke();
+          ctx.fillStyle = pg.team === "RED" ? "#ef4444" : "#3b82f6";
+          ctx.font = "bold 11px sans-serif";
+          ctx.textAlign = "center";
+          ctx.fillText(`📍${pg.note}`, sx, sy - 14);
+        }
+      }
+      if (liveState.players) {
+        for (const pl of liveState.players) {
+          const [sx, sy] = worldToScreen(pl.x, pl.z);
+          ctx.fillStyle = pl.team === "RED" ? "#ef4444" : "#3b82f6";
+          ctx.strokeStyle = "#ffffff";
+          ctx.lineWidth = 1.5;
+          ctx.beginPath(); ctx.arc(sx, sy, 4.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+          if (cam.scale >= 0.9) {
+            ctx.font = "11px monospace";
+            ctx.fillStyle = light ? "#0f172a" : "#ffffff";
+            ctx.textAlign = "center";
+            ctx.fillText(pl.name, sx, sy - 9);
+          }
+        }
+      }
+      if (liveState.helis) {
+        for (const hl of liveState.helis) {
+          const [sx, sy] = worldToScreen(hl.x, hl.z);
+          ctx.fillStyle = "rgba(220,38,38,0.22)";
+          ctx.beginPath(); ctx.arc(sx, sy, 48 * cam.scale, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = "#ef4444";
+          ctx.strokeStyle = "#fff";
+          ctx.lineWidth = 2;
+          ctx.beginPath(); ctx.arc(sx, sy, 9, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+          ctx.font = "12px sans-serif";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText("🚁", sx, sy);
+        }
+      }
+    }
+
+    // 9) 거리 측정 자
+    if (measurePts.length > 0) {
+      const [x0, y0] = worldToScreen(measurePts[0][0], measurePts[0][1]);
+      ctx.fillStyle = "#38bdf8";
+      ctx.beginPath(); ctx.arc(x0, y0, 5, 0, Math.PI * 2); ctx.fill();
+      if (measurePts.length === 2) {
+        const [x1, y1] = worldToScreen(measurePts[1][0], measurePts[1][1]);
+        ctx.strokeStyle = "#38bdf8";
+        ctx.lineWidth = 2.5;
+        ctx.setLineDash([6, 4]);
+        ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = "#38bdf8";
+        ctx.beginPath(); ctx.arc(x1, y1, 5, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+  }
+
+  // =========================================================================
+  // 7. POI 목록 · 검색 · 상세 카드
+  // =========================================================================
+  function renderPoiList() {
+    const q = searchQuery.trim().toLowerCase();
+    const list = POIS.filter(p => {
+      if (activeFilter !== "all" && p.cat !== activeFilter) return false;
+      if (q && !(`${p.name} ${p.summary} ${p.tier}`.toLowerCase().includes(q))) return false;
+      return true;
+    });
+    const el = document.getElementById("poiList");
+    el.innerHTML = list.map(p => {
+      const sel = selectedPoi && selectedPoi.id === p.id;
+      const tierBadge = p.tier === "green" ? `<span class="text-emerald-500">● 그린</span>`
+        : p.tier === "blue" ? `<span class="text-sky-500">● 블루</span>`
+        : p.tier === "red" ? `<span class="text-rose-500">● 레드</span>`
+        : p.tier === "hack" ? `<span class="text-amber-500">● 해킹</span>` : "";
+      return `
+        <button data-id="${p.id}" class="poi-item w-full text-left px-2.5 py-2 rounded-lg border transition flex items-start gap-2.5 ${sel ? "bg-[var(--secondary)] border-[var(--primary)]" : "bg-transparent border-transparent hover:bg-[var(--content)] hover:border-[var(--border)]"}">
+          <span class="text-base leading-none mt-0.5">${p.icon}</span>
+          <span class="min-w-0 flex-1">
+            <span class="flex items-center justify-between gap-2 text-xs font-semibold">
+              <span class="truncate">${p.name}</span>
+              ${tierBadge}
+            </span>
+            <span class="block text-xs text-[var(--muted-foreground)] font-mono mt-0.5">(${p.x}, ${p.z})${p.rad ? ` · ☢${p.rad}m` : ""}</span>
+          </span>
+        </button>`;
+    }).join("") || `<div class="p-3 text-xs text-[var(--muted-foreground)]">일치하는 거점이 없습니다.</div>`;
+
+    el.querySelectorAll(".poi-item").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const poi = POIS.find(p => p.id === btn.dataset.id);
+        if (poi) selectPoi(poi);
+      });
+    });
+  }
+
+  function selectPoi(poi) {
+    selectedPoi = poi;
+    const distFromRed = Math.round(Math.hypot(poi.x + 700, poi.z));
+    const distFromBlue = Math.round(Math.hypot(poi.x - 700, poi.z));
+    document.getElementById("poiDetail").innerHTML = `
+      <div class="flex items-start gap-2.5">
+        <span class="text-xl leading-none">${poi.icon}</span>
+        <div class="min-w-0 flex-1 text-xs space-y-1">
+          <div class="font-bold text-sm flex items-center justify-between">
+            <span>${poi.name}</span>
+            <span class="font-mono font-normal text-[var(--muted-foreground)]">(${poi.x}, ${poi.z})</span>
+          </div>
+          <p class="text-[var(--muted-foreground)]">${poi.summary}</p>
+          <div class="flex flex-wrap gap-2 pt-1 font-mono tabular-nums">
+            <span class="px-1.5 py-0.5 rounded bg-[var(--card)] border border-[var(--border)]">레드 기지 ${distFromRed}m</span>
+            <span class="px-1.5 py-0.5 rounded bg-[var(--card)] border border-[var(--border)]">블루 기지 ${distFromBlue}m</span>
+            ${poi.rad ? `<span class="px-1.5 py-0.5 rounded bg-[var(--card)] border border-amber-500/50 text-amber-500">☢ ${poi.radRate}/s</span>` : ""}
+          </div>
+        </div>
+      </div>`;
+    flyTo(poi.x, poi.z, poi.cat === "resource" ? 0.95 : 1.15);
+    renderPoiList();
+    if (window.innerWidth < 768) document.getElementById("sideDrawer").classList.add("open");
+  }
+
+  // =========================================================================
+  // 8. 마우스 / 터치 입력 이벤트
+  // =========================================================================
+  let dragging = false, lastX = 0, lastY = 0, moved = false;
+
+  canvas.addEventListener("pointerdown", e => {
+    dragging = true; moved = false;
+    lastX = e.clientX; lastY = e.clientY;
+    targetCam = null;
+    if (!measureMode) canvas.classList.add("dragging");
+    canvas.setPointerCapture(e.pointerId);
+  });
+  canvas.addEventListener("pointermove", e => {
+    const rect = canvas.getBoundingClientRect();
+    const sx = e.clientX - rect.left, sy = e.clientY - rect.top;
+    const [wx, wz] = screenToWorld(sx, sy);
+    const ix = Math.round(wx), iz = Math.round(wz);
+    const hy = getSurfaceY(ix, iz);
+    const bm = getZoneBiome(ix, iz, hy);
+    document.getElementById("coordReadout").textContent = `X: ${ix}  Z: ${iz}  Y: ${hy}`;
+    document.getElementById("biomeReadout").textContent = BIOME_NAMES[bm] || bm;
+
+    if (!dragging) return;
+    const dx = e.clientX - lastX, dy = e.clientY - lastY;
+    if (Math.hypot(dx, dy) > 3) moved = true;
+    cam.x -= dx / cam.scale;
+    cam.z -= dy / cam.scale;
+    lastX = e.clientX; lastY = e.clientY;
+    draw();
+  });
+  canvas.addEventListener("pointerup", e => {
+    dragging = false;
+    canvas.classList.remove("dragging");
+    if (!moved) {
+      const rect = canvas.getBoundingClientRect();
+      const sx = e.clientX - rect.left, sy = e.clientY - rect.top;
+      const [wx, wz] = screenToWorld(sx, sy);
+      if (measureMode) {
+        if (measurePts.length >= 2) measurePts = [];
+        measurePts.push([Math.round(wx), Math.round(wz)]);
+        updateRulerInfo();
+        draw();
+        return;
+      }
+      // 가까운 POI 선택
+      let hit = null, best = 20;
+      for (const p of POIS) {
+        const [px, py] = worldToScreen(p.x, p.z);
+        const d = Math.hypot(px - sx, py - sy);
+        if (d < best) { best = d; hit = p; }
+      }
+      if (hit) selectPoi(hit);
+    }
+  });
+  canvas.addEventListener("wheel", e => {
+    e.preventDefault();
+    targetCam = null;
+    const rect = canvas.getBoundingClientRect();
+    const sx = e.clientX - rect.left, sy = e.clientY - rect.top;
+    const [wx, wz] = screenToWorld(sx, sy);
+    const factor = e.deltaY < 0 ? 1.18 : 0.85;
+    cam.scale = Math.max(0.18, Math.min(4.0, cam.scale * factor));
+    const [wx2, wz2] = screenToWorld(sx, sy);
+    cam.x += wx - wx2;
+    cam.z += wz - wz2;
+    updateZoomLabel();
+    draw();
+  }, { passive: false });
+
+  function updateRulerInfo() {
+    const info = document.getElementById("rulerInfo");
+    if (measurePts.length === 0) info.textContent = "지도에서 첫 번째 지점을 클릭하세요.";
+    else if (measurePts.length === 1) info.textContent = `시작 (${measurePts[0][0]}, ${measurePts[0][1]}) → 도착 지점을 클릭하세요.`;
+    else {
+      const [a, b] = measurePts;
+      const dist = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      const walkSec = dist / 5.6;
+      const boatSec = dist / 14.4; // v5.2 고속 모터보트 속도
+      info.innerHTML = `
+        <div class="font-mono font-bold text-[var(--foreground)]">${Math.round(dist)}m</div>
+        <div>(${a[0]}, ${a[1]}) → (${b[0]}, ${b[1]})</div>
+        <div class="mt-1">🏃 질주 약 <b>${Math.round(walkSec)}초</b> · 🚤 고속 보트 약 <b>${Math.round(boatSec)}초</b></div>`;
+    }
+  }
+
+  // UI 컨트롤 연결
+  document.getElementById("resetViewBtn").addEventListener("click", fitWorld);
+  document.getElementById("zoomInBtn").addEventListener("click", () => { cam.scale = Math.min(4, cam.scale * 1.3); updateZoomLabel(); draw(); });
+  document.getElementById("zoomOutBtn").addEventListener("click", () => { cam.scale = Math.max(0.18, cam.scale / 1.3); updateZoomLabel(); draw(); });
+
+  document.getElementById("simToggle").addEventListener("click", e => {
+    simEnabled = !simEnabled;
+    e.currentTarget.textContent = simEnabled ? "20인 시뮬레이션 ON" : "20인 시뮬레이션 OFF";
+    if (!simEnabled && !liveConnected) {
+      liveState = { ...liveState, players: [], helis: [], hacks: [], pings: [], airdrop: null };
+    }
+    renderStatusUI(); draw();
+  });
+  document.getElementById("rulerToggle").addEventListener("click", e => {
+    measureMode = !measureMode;
+    canvas.classList.toggle("measuring", measureMode);
+    document.getElementById("rulerCard").classList.toggle("hidden", !measureMode);
+    e.currentTarget.style.borderColor = measureMode ? "var(--primary)" : "var(--border)";
+    if (!measureMode) { measurePts = []; draw(); }
+    else updateRulerInfo();
+  });
+  document.getElementById("rulerClearBtn").addEventListener("click", () => { measurePts = []; updateRulerInfo(); draw(); });
+
+  document.querySelectorAll('input[data-layer]').forEach(inp => {
+    inp.addEventListener("change", () => { layers[inp.dataset.layer] = inp.checked; draw(); });
+  });
+  document.getElementById("searchInput").addEventListener("input", e => { searchQuery = e.target.value; renderPoiList(); });
+  document.querySelectorAll(".filter-btn").forEach(btn => {
+    btn.addEventListener("click", () => {
+      activeFilter = btn.dataset.filter;
+      document.querySelectorAll(".filter-btn").forEach(b => {
+        const active = b.dataset.filter === activeFilter;
+        b.className = active
+          ? "filter-btn px-2 py-0.5 rounded bg-[var(--primary)] text-[var(--primary-foreground)] whitespace-nowrap"
+          : "filter-btn px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)] whitespace-nowrap";
+      });
+      renderPoiList();
+    });
+  });
+  document.getElementById("drawerToggleBtn").addEventListener("click", () => document.getElementById("sideDrawer").classList.toggle("open"));
+  document.getElementById("drawerCloseBtn").addEventListener("click", () => document.getElementById("sideDrawer").classList.remove("open"));
+
+  // 테마 변경 동기화
+  window.addEventListener("themechange", draw);
+  window.addEventListener("resize", resizeCanvas);
+
+  // 부드러운 애니메이션 루프 (카메라 flyTo + 펄스)
+  function animate() {
+    let needDraw = layers.live || selectedPoi;
+    if (targetCam) {
+      cam.x += (targetCam.x - cam.x) * 0.16;
+      cam.z += (targetCam.z - cam.z) * 0.16;
+      cam.scale += (targetCam.scale - cam.scale) * 0.16;
+      updateZoomLabel();
+      if (Math.hypot(targetCam.x - cam.x, targetCam.z - cam.z) < 0.8 && Math.abs(targetCam.scale - cam.scale) < 0.005) {
+        cam = { ...targetCam };
+        targetCam = null;
+      }
+      needDraw = true;
+    }
+    if (needDraw) draw();
+    requestAnimationFrame(animate);
+  }
+
+  // 부팅
+  requestAnimationFrame(() => {
+    setTimeout(() => {
+      bakeTerrain();
+      document.getElementById("loadingOverlay").classList.add("hidden");
+      resizeCanvas();
+      fitWorld();
+      renderPoiList();
+      updateSimState();
+      pollServer();
+      setInterval(pollServer, 1000);
+      requestAnimationFrame(animate);
+    }, 30);
+  });
+})();
+</script>
+</body>
+</html>
