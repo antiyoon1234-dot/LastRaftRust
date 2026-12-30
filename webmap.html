@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>표류전쟁: 최후의 뗏목 — v5.2 실시간 전술 웹지도 (1800×1800)</title>
+  <title>표류전쟁: 최후의 뗏목 — v6.0 실시간 전술 웹지도 (1800×1800)</title>
   <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
   <style>
     * { box-sizing: border-box; }
@@ -44,7 +44,7 @@
       <div class="min-w-0">
         <div class="flex items-center gap-2">
           <h1 class="text-sm font-bold truncate">표류전쟁: 최후의 뗏목</h1>
-          <span class="text-xs px-1.5 py-0.5 rounded border border-[var(--border)] bg-[var(--content)] font-mono shrink-0">v5.2</span>
+          <span class="text-xs px-1.5 py-0.5 rounded border border-[var(--border)] bg-[var(--content)] font-mono shrink-0">v6.0</span>
         </div>
         <p class="text-xs text-[var(--muted-foreground)] truncate">1800×1800 멀티바이옴 전술 지도 · 실시간 연동</p>
       </div>
@@ -371,6 +371,7 @@
     { id: "harbor", name: "남부 대형 항구", cat: "monument", x: 0, z: 268, icon: "⚓", tier: "none", rad: 0, radRate: 0, color: "#64748b", summary: "A-프레임 갠트리 크레인 2기 · 박공 창고 · 분쇄기 · 상자" },
     { id: "oilrig", name: "대형 석유 시추선", cat: "monument", x: 0, z: -640, icon: "🛢️", tier: "red", rad: 36, radRate: 2.4, color: "#dc2626", summary: "5층 해상 플랫폼 · 레드 카드키 · 해킹 상자 · 중장갑 과학자" },
     { id: "cargoship", name: "대형 카고십", cat: "monument", x: 0, z: 640, icon: "🚢", tier: "hack", rad: 0, radRate: 0, color: "#0284c7", summary: "76×19m 화물선 · 4단 선교 · 해킹 상자 · 중장갑 과학자" },
+    { id: "outpost", name: "중립 전초기지", cat: "monument", x: 82, z: 92, icon: "🛡", tier: "none", rad: 0, radRate: 0, safe: 30, color: "#22c55e", summary: "세이프존 30m · 자판기 상점 3기(미니콥터·부착물·투척물) · 경비 포탑 4기" },
     { id: "gas", name: "폐주유소", cat: "monument", x: 140, z: 135, icon: "⛽", tier: "none", rad: 0, radRate: 0, color: "#94a3b8", summary: "도로변 서브 거점 · 편의점 상자 · 배럴 · 폐차" },
     { id: "crash", name: "추락 군용 수송기", cat: "monument", x: -140, z: 135, icon: "🛩️", tier: "none", rad: 0, radRate: 0, color: "#94a3b8", summary: "충돌 크레이터 · 꺾인 주익 잔해 · 필드 상자" },
     { id: "red_base", name: "레드 크루 컴파운드", cat: "base", x: -700, z: 0, icon: "🚩", tier: "red", rad: 0, radRate: 0, color: "#ef4444", summary: "팔각 요새 · 문루 망루 · 보트 6척 · 삼동선 기함(-648, 0)" },
@@ -530,6 +531,7 @@
     redParts: 1, blueParts: 1, launching: null, launchCountdown: 0,
     storm: false, airdrop: { x: 112, z: -48 },
     players: [], helis: [{ x: 115, z: -160 }],
+    minicopters: [{ x: -240, y: 112, z: -120, hp: 100, team: "RED" }, { x: 260, y: 116, z: 140, hp: 92, team: "BLUE" }],
     hacks: [{ key: "hack_oilrig", x: 0, z: -640, sec: 64 }],
     heliCrates: [], pings: []
   };
@@ -571,6 +573,10 @@
       storm: (t % 120) > 95,
       airdrop: { x: 112, z: -48 },
       helis: [{ x: hx, z: hz }],
+      minicopters: [
+        { x: Math.round(Math.cos(t * 0.03) * 310), y: 114, z: Math.round(Math.sin(t * 0.03) * 210), hp: 100, team: "RED" },
+        { x: Math.round(Math.cos(t * 0.025 + Math.PI) * 340), y: 118, z: Math.round(Math.sin(t * 0.025 + Math.PI) * 240), hp: 90, team: "BLUE" }
+      ],
       hacks: [{ key: "hack_oilrig", x: 0, z: -640, sec: 90 - (t % 90) }],
       heliCrates: [],
       pings: [
@@ -646,6 +652,9 @@
     if (liveState.helis && liveState.helis.length) {
       const hl = liveState.helis[0];
       feed.push(`<div class="text-rose-400">🚁 순찰 헬기 (${Math.round(hl.x)}, ${Math.round(hl.z)})</div>`);
+    }
+    if (liveState.minicopters && liveState.minicopters.length) {
+      feed.push(`<div class="text-amber-400">🛸 미니콥터 ${liveState.minicopters.length}대 비행 중</div>`);
     }
     if (liveState.airdrop) {
       feed.push(`<div class="text-orange-400">✈ 보급 투하 (${liveState.airdrop.x}, ${liveState.airdrop.z})</div>`);
@@ -792,6 +801,18 @@
         ctx.setLineDash([]);
       }
     }
+    // 5b) 세이프존 구역 (중립 전초기지 30m)
+    for (const p of POIS) {
+      if (!p.safe) continue;
+      const [sx, sy] = worldToScreen(p.x, p.z);
+      const r = p.safe * cam.scale;
+      ctx.fillStyle = "rgba(34,197,94,0.16)";
+      ctx.strokeStyle = "rgba(34,197,94,0.85)";
+      ctx.lineWidth = 2.0;
+      ctx.setLineDash([6, 4]);
+      ctx.beginPath(); ctx.arc(sx, sy, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.setLineDash([]);
+    }
 
     // 6) 삼동선 기함 연결선 (±700 -> ±648)
     for (const [bx, fx, col] of [[-700, -648, "#ef4444"], [700, 648, "#3b82f6"]]) {
@@ -907,6 +928,26 @@
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
           ctx.fillText("🚁", sx, sy);
+        }
+      }
+      if (liveState.minicopters) {
+        for (const mc of liveState.minicopters) {
+          const [sx, sy] = worldToScreen(mc.x, mc.z);
+          ctx.fillStyle = mc.team === "RED" ? "rgba(239,68,68,0.22)" : (mc.team === "BLUE" ? "rgba(59,130,246,0.22)" : "rgba(250,204,21,0.22)");
+          ctx.beginPath(); ctx.arc(sx, sy, 12, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = "#facc15";
+          ctx.strokeStyle = mc.team === "RED" ? "#ef4444" : (mc.team === "BLUE" ? "#3b82f6" : "#fff");
+          ctx.lineWidth = 2;
+          ctx.beginPath(); ctx.arc(sx, sy, 7.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+          ctx.font = "11px sans-serif";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText("🛸", sx, sy);
+          if (cam.scale >= 0.45) {
+            ctx.font = "bold 10px monospace";
+            ctx.fillStyle = "#facc15";
+            ctx.fillText(`HP ${Math.round(mc.hp || 0)}`, sx, sy - 13);
+          }
         }
       }
     }
@@ -1086,7 +1127,7 @@
     simEnabled = !simEnabled;
     e.currentTarget.textContent = simEnabled ? "20인 시뮬레이션 ON" : "20인 시뮬레이션 OFF";
     if (!simEnabled && !liveConnected) {
-      liveState = { ...liveState, players: [], helis: [], hacks: [], pings: [], airdrop: null };
+      liveState = { ...liveState, players: [], helis: [], minicopters: [], hacks: [], pings: [], airdrop: null };
     }
     renderStatusUI(); draw();
   });
