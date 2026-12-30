@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>표류전쟁: 최후의 뗏목 — v6.0 실시간 전술 웹지도 (1800×1800)</title>
+  <title>표류전쟁: 최후의 뗏목 — v6.2 실시간 전술 웹지도 (1800×1800)</title>
   <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
   <style>
     * { box-sizing: border-box; }
@@ -44,7 +44,7 @@
       <div class="min-w-0">
         <div class="flex items-center gap-2">
           <h1 class="text-sm font-bold truncate">표류전쟁: 최후의 뗏목</h1>
-          <span class="text-xs px-1.5 py-0.5 rounded border border-[var(--border)] bg-[var(--content)] font-mono shrink-0">v6.0</span>
+          <span class="text-xs px-1.5 py-0.5 rounded border border-[var(--border)] bg-[var(--content)] font-mono shrink-0">v6.2</span>
         </div>
         <p class="text-xs text-[var(--muted-foreground)] truncate">1800×1800 멀티바이옴 전술 지도 · 실시간 연동</p>
       </div>
@@ -57,10 +57,10 @@
         <span id="statusText">오프라인 · 시뮬레이션</span>
       </span>
       <span class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--content)] font-mono tabular-nums">
-        <span class="text-red-500 font-semibold">레드</span> <span id="redScore">0</span> (<span id="redParts">0</span>/3)
+        <span class="text-red-500 font-semibold">레드</span> <span id="redScore">0</span> (<span id="redParts">0</span>/3 · TC <span id="redTcHp">100</span>%)
       </span>
       <span class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--content)] font-mono tabular-nums">
-        <span class="text-blue-500 font-semibold">블루</span> <span id="blueScore">0</span> (<span id="blueParts">0</span>/3)
+        <span class="text-blue-500 font-semibold">블루</span> <span id="blueScore">0</span> (<span id="blueParts">0</span>/3 · TC <span id="blueTcHp">100</span>%)
       </span>
       <span id="clockBadge" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--content)] font-mono tabular-nums">90:00</span>
     </div>
@@ -528,12 +528,15 @@
   let liveState = {
     running: true, elapsed: 1420, total: 5400,
     redScore: 840, blueScore: 760, redTier: 3, blueTier: 2,
-    redParts: 1, blueParts: 1, launching: null, launchCountdown: 0,
+    redParts: 1, blueParts: 1, redTcHp: 94, blueTcHp: 82,
+    launching: null, launchCountdown: 0,
     storm: false, airdrop: { x: 112, z: -48 },
     players: [], helis: [{ x: 115, z: -160 }],
     minicopters: [{ x: -240, y: 112, z: -120, hp: 100, team: "RED" }, { x: 260, y: 116, z: 140, hp: 92, team: "BLUE" }],
     hacks: [{ key: "hack_oilrig", x: 0, z: -640, sec: 64 }],
-    heliCrates: [], pings: []
+    heliCrates: [], pings: [],
+    kills: [{ msg: "RED_3 → BLUE_7 (AKM)", ago: 12 }],
+    raids: [{ x: 690, z: -10, label: "폭발 레이드", sec: 48 }]
   };
 
   const simSquads = [
@@ -569,6 +572,8 @@
       blueScore: 760 + Math.floor(t / 14) * 15,
       redTier: 3, blueTier: 2,
       redParts: 1, blueParts: 1,
+      redTcHp: Math.max(40, 96 - (Math.floor(t / 40) % 20)),
+      blueTcHp: Math.max(30, 84 - (Math.floor(t / 28) % 30)),
       launching: null, launchCountdown: 0,
       storm: (t % 120) > 95,
       airdrop: { x: 112, z: -48 },
@@ -582,6 +587,13 @@
       pings: [
         { team: "RED", sender: "RED_3", note: "오일리그 집결", x: -45, z: -560, sec: 15 - (t % 15) },
         { team: "BLUE", sender: "BLUE_2", note: "비행장 교전", x: 115, z: -150, sec: 15 - ((t + 7) % 15) }
+      ],
+      kills: [
+        { msg: "RED_3 처치 → BLUE_7 (돌격 소총)", ago: (t % 45) + 3 },
+        { msg: "BLUE_2 처치 → RED_9 (볼트 저격총)", ago: (t % 45) + 19 }
+      ],
+      raids: [
+        { x: 690, z: -10, label: "폭발 레이드", sec: 60 - (t % 60) }
       ],
       players: simSquads.map(s => ({
         name: s.name, team: s.team,
@@ -621,6 +633,10 @@
     return String(m).padStart(2, "0") + ":" + String(r).padStart(2, "0");
   }
 
+  function escHtml(s) {
+    return String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+
   function renderStatusUI() {
     const dot = document.getElementById("statusDot");
     const txt = document.getElementById("statusText");
@@ -638,12 +654,19 @@
     document.getElementById("blueScore").textContent = liveState.blueScore || 0;
     document.getElementById("redParts").textContent = liveState.redParts || 0;
     document.getElementById("blueParts").textContent = liveState.blueParts || 0;
+    document.getElementById("redTcHp").textContent = liveState.redTcHp ?? 100;
+    document.getElementById("blueTcHp").textContent = liveState.blueTcHp ?? 100;
     const rem = Math.max(0, (liveState.total || 5400) - (liveState.elapsed || 0));
     document.getElementById("clockBadge").textContent = fmtTime(rem);
 
     const feed = [];
     if (liveState.launching) {
       feed.push(`<div class="text-amber-500 font-semibold">⚓ ${liveState.launching === "RED" ? "레드" : "블루"} 출항 카운트다운 ${fmtTime(liveState.launchCountdown)}</div>`);
+    }
+    if (liveState.raids && liveState.raids.length) {
+      for (const r of liveState.raids) {
+        feed.push(`<div class="text-red-400 font-semibold">💥 ${escHtml(r.label)} (${r.x}, ${r.z}) · ${r.sec}s</div>`);
+      }
     }
     if (liveState.storm) feed.push(`<div class="text-sky-400">⛈ 열대 폭풍우 진행 중 (황금 배럴 출현)</div>`);
     if (liveState.hacks && liveState.hacks.length) {
@@ -661,7 +684,12 @@
     }
     if (liveState.pings && liveState.pings.length) {
       for (const pg of liveState.pings) {
-        feed.push(`<div>${pg.team === "RED" ? "🔴" : "🔵"} ${pg.sender}: ${pg.note} (${pg.x}, ${pg.z})</div>`);
+        feed.push(`<div>${pg.team === "RED" ? "🔴" : "🔵"} ${escHtml(pg.sender)}: ${escHtml(pg.note)} (${pg.x}, ${pg.z})</div>`);
+      }
+    }
+    if (liveState.kills && liveState.kills.length) {
+      for (const k of liveState.kills.slice(0, 4)) {
+        feed.push(`<div class="text-rose-300">☠ ${escHtml(k.msg)} <span class="opacity-60">(${k.ago}s)</span></div>`);
       }
     }
     document.getElementById("liveFeed").innerHTML = feed.length ? feed.join("") : "<div>• 특이 이벤트 없음</div>";
@@ -947,6 +975,25 @@
             ctx.font = "bold 10px monospace";
             ctx.fillStyle = "#facc15";
             ctx.fillText(`HP ${Math.round(mc.hp || 0)}`, sx, sy - 13);
+          }
+        }
+      }
+      if (liveState.raids) {
+        for (const r of liveState.raids) {
+          const [sx, sy] = worldToScreen(r.x, r.z);
+          ctx.fillStyle = `rgba(220,38,38,${0.18 + pulse * 0.16})`;
+          ctx.beginPath(); ctx.arc(sx, sy, 14 + pulse * 22, 0, Math.PI * 2); ctx.fill();
+          ctx.strokeStyle = `rgba(239,68,68,${0.55 + pulse * 0.45})`;
+          ctx.lineWidth = 2.4;
+          ctx.beginPath(); ctx.arc(sx, sy, 10 + pulse * 18, 0, Math.PI * 2); ctx.stroke();
+          ctx.font = "13px sans-serif";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText("💥", sx, sy);
+          if (cam.scale >= 0.35) {
+            ctx.font = "bold 10px sans-serif";
+            ctx.fillStyle = "#fecaca";
+            ctx.fillText(`${r.label} (${r.sec}s)`, sx, sy - 16);
           }
         }
       }
